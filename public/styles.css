@@ -1,0 +1,140 @@
+/* styles.css (SHARED) - simple, clean styling */
+
+* { box-sizing: border-box; }
+
+body {
+    margin: 0;
+    font-family: "Segoe UI", Arial, sans-serif;
+    background: #f4f6f8;
+    color: #222;
+}
+
+header {
+    background: #1f3a5f;
+    color: white;
+    padding: 16px 24px 0;
+}
+
+header h1 { margin: 0 0 12px; font-size: 22px; }
+
+main { max-width: 1100px; margin: 0 auto; padding: 20px; }
+
+h2 { margin-top: 0; font-size: 18px; }
+
+/* ---------- tabs ---------- */
+.tabs { display: flex; gap: 4px; }
+
+.tab-button {
+    border: none;
+    padding: 10px 18px;
+    background: #2f5281;
+    color: white;
+    cursor: pointer;
+    border-radius: 6px 6px 0 0;
+    font-size: 14px;
+}
+.tab-button.active { background: #f4f6f8; color: #1f3a5f; font-weight: bold; }
+
+.tab { display: none; }
+.tab.active { display: block; }
+
+/* ---------- cards & controls ---------- */
+.card {
+    background: white;
+    border-radius: 8px;
+    padding: 16px 20px;
+    margin-bottom: 16px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+
+.upload { display: block; font-weight: bold; }
+.upload input { display: block; margin-top: 8px; }
+
+button, .button {
+    display: inline-block;
+    padding: 8px 14px;
+    margin: 8px 6px 0 0;
+    border: none;
+    border-radius: 5px;
+    background: #2f6fd1;
+    color: white;
+    cursor: pointer;
+    font-size: 14px;
+    text-decoration: none;
+}
+button:hover, .button:hover { background: #2358a8; }
+button.small { padding: 4px 10px; font-size: 12px; }
+
+.hidden { display: none !important; }
+.hint { color: #666; font-size: 13px; margin: 0 0 8px; }
+
+.error {
+    margin-top: 10px;
+    padding: 10px 14px;
+    background: #fde8e8;
+    border: 1px solid #f5a3a3;
+    color: #a12020;
+    border-radius: 5px;
+}
+
+/* ---------- tables ---------- */
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { border-bottom: 1px solid #e3e3e3; padding: 6px 8px; text-align: left; }
+th { background: #eef2f7; cursor: pointer; }
+tr:hover td { background: #f6f9ff; }
+code, .mono { font-family: Consolas, monospace; }
+
+/* ---------- tree SVG ---------- */
+.tree-svg {
+    width: 100%;
+    height: 480px;
+    margin-top: 8px;
+    border: 1px solid #ddd;
+    border-radius: 6px;
+    background: #fcfcfc;
+    cursor: grab;
+}
+
+.tree-edge { stroke: #999; stroke-width: 1.5; }
+.tree-edge-label { font-size: 11px; fill: #c0392b; font-weight: bold; }
+
+.tree-node circle { fill: #dfe9f7; stroke: #2f5281; stroke-width: 1.5; }
+.tree-node.leaf circle { fill: #d9f2df; stroke: #2e7d32; }
+.tree-node text { font-size: 10px; text-anchor: middle; }
+.tree-node .leaf-label { font-size: 11px; font-weight: bold; fill: #2e7d32; }
+
+/* path highlight (row click) */
+.tree-edge.path { stroke: #e67e22; stroke-width: 3.5; }
+.tree-node.path circle { fill: #ffe0b2; stroke: #e67e22; stroke-width: 3; }
+
+/* step highlight (playback) */
+.tree-node.step circle { fill: #ffd54f; stroke: #b8860b; stroke-width: 3; }
+.tree-node.step-new circle { fill: #ff8a65; stroke: #bf360c; stroke-width: 3; }
+.tree-node.future, .tree-edge.future, .tree-edge-label.future { opacity: 0.12; }
+
+/* ---------- step player ---------- */
+.step-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.step-controls input[type="range"] { flex: 1; min-width: 200px; margin-left: 10px; }
+.step-info { margin: 12px 0 6px; font-size: 15px; }
+.heap-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.heap-item {
+    padding: 4px 8px;
+    background: #eef2f7;
+    border: 1px solid #c9d4e3;
+    border-radius: 4px;
+    font-family: Consolas, monospace;
+    font-size: 12px;
+}
+.heap-item.new { background: #ffe0d6; border-color: #ff8a65; }
+
+/* ---------- decompress view ---------- */
+.restored-text {
+    max-height: 300px;
+    overflow: auto;
+    background: #f7f7f7;
+    border: 1px solid #ddd;
+    padding: 10px;
+    white-space: pre-wrap;
+    font-family: Consolas, monospace;
+    font-size: 13px;
+}

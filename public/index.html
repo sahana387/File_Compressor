@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<!-- index.html (SHARED): page layout only. All logic is in js/*.js -->
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Huffman File Compressor</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <header>
+        <h1>Huffman File Compressor &amp; Decompressor</h1>
+        <nav class="tabs">
+            <button class="tab-button active" data-tab="compress-tab">Compress (.txt → .huff)</button>
+            <button class="tab-button" data-tab="decompress-tab">Decompress (.huff → .txt)</button>
+        </nav>
+    </header>
+
+    <main>
+        <!-- ================= COMPRESS TAB ================= -->
+        <section id="compress-tab" class="tab active">
+            <div class="card">
+                <label class="upload">
+                    Choose a .txt file to compress
+                    <input type="file" id="compress-input" accept=".txt">
+                </label>
+                <div id="compress-error" class="error hidden"></div>
+                <a id="download-huff" class="button hidden">Download .huff</a>
+            </div>
+
+            <div id="compress-results" class="hidden">
+                <div class="card">
+                    <h2>Statistics</h2>
+                    <div id="stats"></div>                    <!-- Person A: statsView.js -->
+                </div>
+
+                <div class="card">
+                    <h2>Frequency &amp; Code Table</h2>
+                    <p class="hint">Click a column title to sort. Click a row to highlight its path in the tree.</p>
+                    <div id="freq-table"></div>               <!-- Person A: freqTableView.js -->
+                </div>
+
+                <div class="card">
+                    <h2>Bit Preview</h2>
+                    <div id="bit-preview"></div>              <!-- Person A: bitPreviewView.js -->
+                </div>
+
+                <div class="card">
+                    <h2>Huffman Tree</h2>
+                    <p class="hint">Scroll to zoom, drag to move. Left edge = 0, right edge = 1.</p>
+                    <button id="tree-reset" class="small">Reset view</button>
+                    <svg id="tree-svg" class="tree-svg"></svg>   <!-- Person B: treeSvgView.js -->
+                </div>
+
+                <div class="card">
+                    <h2>Building the Tree Step by Step</h2>
+                    <div id="step-player"></div>              <!-- Person B: stepPlayerView.js -->
+                </div>
+            </div>
+        </section>
+
+        <!-- ================= DECOMPRESS TAB ================= -->
+        <section id="decompress-tab" class="tab">
+            <div class="card">
+                <label class="upload">
+                    Choose a .huff file to decompress
+                    <input type="file" id="decompress-input" accept=".huff">
+                </label>
+                <div id="decompress-error" class="error hidden"></div>
+            </div>
+
+            <div id="decompress-results" class="hidden">
+                <div class="card">
+                    <h2>Restored File</h2>
+                    <div id="decompress-view"></div>          <!-- Person B: decompressView.js -->
+                </div>
+
+                <div class="card">
+                    <h2>Rebuilt Huffman Tree</h2>
+                    <p class="hint">Rebuilt from the frequency table stored in the .huff header.</p>
+                    <button id="restored-tree-reset" class="small">Reset view</button>
+                    <svg id="restored-tree-svg" class="tree-svg"></svg>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- Plain scripts (no modules). Order matters: helpers first, app.js last. -->
+    <script src="js/labels.js"></script>
+    <script src="js/statsView.js"></script>
+    <script src="js/freqTableView.js"></script>
+    <script src="js/bitPreviewView.js"></script>
+    <script src="js/treeSvgView.js"></script>
+    <script src="js/stepPlayerView.js"></script>
+    <script src="js/decompressView.js"></script>
+    <script src="js/app.js"></script>
+</body>
+</html>

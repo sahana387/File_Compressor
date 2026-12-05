@@ -1,156 +1,113 @@
 # Huffman File Compressor & Decompressor
 
-A **Data Structures & Algorithms (DSA)** course project whose **entire backend—including the HTTP server, compression, decompression, and all data structures—is written in C (C11)**, paired with a **plain HTML, CSS, and Vanilla JavaScript** frontend (no Python, no Node, no React, no external libraries).
+A **Data Structures & Algorithms** course project.
 
-It compresses `.txt` files into a compact binary `.huff` format using **Huffman Coding**, decompresses `.huff` files back into the exact original `.txt`, reports size-reduction & Shannon entropy metrics, and visualizes the algorithm step by step in the browser.
+- **All compression logic and data structures are written in C (C11):** frequency counting, a binary min-heap, Huffman tree (`malloc`'d nodes), DFS prefix codes, bit-level encoder and decoder.
+- **Frontend:** plain HTML, CSS and JavaScript (no frameworks).
+- **Bridge:** a tiny Python standard-library server (`server/server.py`) that serves the page and runs the C program for uploads. It contains **no** compression logic.
+
+Upload a `.txt` to get a real, smaller binary `.huff` file. Upload a `.huff` to get back the exact original `.txt`. The page shows the metrics and visualizes the algorithm step by step.
+
+Full design, shared `huffman.h`, work split and viva notes: [implementation_plan.md](implementation_plan.md).
 
 ---
 
 ## Features
 
-- **100% Pure C11 Backend & HTTP Server**: All data structures, bitwise I/O, compression/decompression, and the local web server run in a single compiled C executable (`build/huff.exe` / `build/huff`), usable via both browser UI and CLI.
-- **`.txt` Compression (`.txt` → `.huff`)**: Upload any `.txt` file (or sample text) and download a genuinely smaller binary `.huff` file.
-- **Lossless Decompression (`.huff` → `.txt`)**: Upload any `.huff` file to verify and download the exact byte-for-byte original `.txt` file.
-- **Compression & Information-Theory Metrics**:
-  - Original size vs. compressed `.huff` size (plus encoded payload-only size)
-  - Percentage size reduction and compression ratio
-  - Average bits per byte compared against fixed 8-bit encoding and **Shannon Entropy** ($H$)
-- **Interactive Algorithm Visualization (Evaluator-Friendly)**:
-  - **Frequency & Prefix Code Table**: Displays byte/character labels (`Space`, `\n`, `\t`), frequency counts, probabilities, Huffman codes, and bit savings.
-  - **Step-by-Step Heap Merge Playback**: Play, pause, and step through every Binary Min-Heap extraction and node merge.
-  - **Interactive SVG Huffman Tree**: Recursive tree layout with `0` (left) and `1` (right) edge labels, zoom/pan, and DFS root-to-leaf path highlighting.
-  - **Bitstream Comparison Preview**: Side-by-side comparison of 8-bit binary codes vs. variable-length Huffman codes.
+- **Compression** `.txt` → `.huff` (bits packed 8 per byte) with download
+- **Lossless decompression** `.huff` → original `.txt` with download, restored-text preview and rebuilt tree
+- **Command-line mode:** `huff compress` / `huff decompress`, no browser needed
+- **Metrics:** original size, total `.huff` size, payload-only size, % reduction, compression ratio, average bits/byte vs 8, Shannon entropy, coding efficiency
+- **Frequency & code table:** byte labels (`Space`, `\n`, `\t`), count, probability, code, code length, bits saved; sortable; click a row to highlight its path in the tree
+- **SVG Huffman tree** with `0`/`1` edge labels, zoom & pan, root-to-leaf path highlight
+- **Step-by-step min-heap merge playback:** Reset / Prev / Play-Pause / Next / scrubber, with heap contents after every merge
+- **Bit preview:** 8-bit ASCII vs Huffman bits for the first characters
+- **Robust errors:** empty files, single-symbol files, corrupt or truncated `.huff` (HTTP 400 / exit code 1, red error banner)
+- **Automated C round-trip tests**
 
 ---
 
-## Technical Details
+## DSA Used
 
-### 1. Core Data Structures & Algorithms (Implemented in C11)
-
-| Stage | Data Structure / Algorithm | Time Complexity |
+| Stage | Data structure / algorithm | Complexity |
 | :--- | :--- | :--- |
-| Frequency Analysis | Direct-addressed byte histogram (`uint32_t freq[256]`) | $O(n)$ |
-| Priority Queue | Custom array-backed **Binary Min-Heap** (`heap_push`, `heap_pop`, `sift_up`, `sift_down`) | $O(k \log k)$ |
-| Tree Construction | Greedy bottom-up merge of two minimum-frequency `HuffmanNode*` nodes | $O(k \log k)$ |
-| Code Generation | Recursive Depth-First Search (DFS) traversal (`0` = left, `1` = right) | $O(k)$ |
-| Bit-Level Encoding | MSB-first bit packing via C `BitWriter` (`<<`, `\|`) into byte buffer / `FILE*` | $O(n \cdot \bar{L})$ |
-| Bit-Level Decoding | MSB-first `BitReader` (`>>`, `&`) + tree-walk decoding | $O(n \cdot \bar{L})$ |
-| Tree Visualization Layout | Recursive in-order leaf spacing + depth coordinates + DFS path highlight (JS/SVG) | $O(k)$ |
-| Coding Optimality | Shannon Entropy $H = -\sum p_i \log_2(p_i)$ vs. average Huffman code length $\bar{L}$ | $O(k)$ |
+| Frequency count | Array `freq[256]` indexed by byte | O(n) |
+| Priority queue | Binary **min-heap** of `HuffmanNode*` (malloc'd array, written from scratch) | O(log k) per op |
+| Tree building | Greedy merge of the two smallest nodes (`malloc` per node) | O(k log k) |
+| Code generation | Recursive **DFS** (left = `0`, right = `1`) | O(k) |
+| Encoding | BitWriter: `cur = (cur << 1) \| bit` | O(n · avg code length) |
+| Decoding | BitReader + root-to-leaf tree walk | O(n · avg code length) |
+| Memory cleanup | Post-order traversal `free_huffman_tree` | O(k) |
+| Tree drawing | In-order x positions, depth y (JS + SVG) | O(k) |
+| Optimality check | Shannon entropy `H = −Σ p log2 p` vs average code length | O(k) |
 
-*(Where $n$ = file size in bytes, $k \le 256$ = number of unique byte values, and $\bar{L}$ = average Huffman code length.)*
+*n = file size in bytes, k ≤ 256 distinct byte values.*
 
-### 2. Binary `.huff` File Format
+---
 
-To achieve real file size reduction on disk, encoded bits are packed into binary bytes rather than saved as ASCII `'0'` and `'1'` characters. Every `.huff` file includes a compact self-contained header so the C decoder can rebuild the exact tree:
+## `.huff` File Format
 
-| Field | Size | Description |
+| Field | Size | Meaning |
 | :--- | :--- | :--- |
-| **Magic Bytes** | 4 bytes | ASCII `"HUFF"` (`0x48 0x55 0x46 0x46`) for format validation |
-| **Original File Size** | 4 bytes (`uint32_t`, LE) | Exact byte count so trailing padding bits in the final byte are ignored |
-| **Unique Symbol Count ($k$)** | 2 bytes (`uint16_t`, LE) | Number of distinct byte values (`1–256`) |
-| **Frequency Table** | $k \times 5$ bytes | Per entry: byte value (`uint8_t`, 1 byte) + frequency (`uint32_t`, 4 bytes) |
-| **Packed Bitstream** | $\lceil \text{totalBits} / 8 \rceil$ bytes | Huffman-encoded bits packed MSB-first into bytes |
-
-### 3. Deterministic Tree Construction & Edge Cases
-
-- **Deterministic Tie-Breaking**: Equal-frequency nodes are ordered consistently by `(freq, min_symbol)` so `encoder.c` and `decoder.c` always rebuild the identical tree.
-- **Single-Byte-Value Files**: Inputs containing only one unique byte (e.g., `"aaaa"`) are explicitly assigned the 1-bit code `"0"` and handled without infinite loops during decoding.
-- **Empty & Corrupt Files**: Empty inputs (`0` bytes) and malformed `.huff` headers (invalid magic bytes or truncated payloads) are caught cleanly with HTTP `400` / non-zero CLI exit codes and UI error messages.
-- **Memory Safety**: Every dynamically allocated `HuffmanNode` and buffer is freed cleanly via `free_huffman_tree()` and cleanup helpers.
+| Magic | 4 bytes | `"HUFF"` |
+| Original size | 4 bytes (LE) | bytes in the original file |
+| Symbol count `k` | 2 bytes (LE) | distinct byte values (0–256) |
+| Frequency table | `k × 5` bytes | symbol (1 byte) + count (4 bytes) |
+| Data | rest | Huffman bits packed MSB-first |
 
 ---
 
-## Tech Stack
-
-- **Backend & Web Server**: Standard C (C11) compiled with `gcc` (`-std=c11 -Wall -Wextra -O2`), using native Winsock2 (`-lws2_32` on Windows) / POSIX sockets (`<sys/socket.h>` on Linux/macOS)
-- **Frontend**: Plain HTML5, CSS3, and Vanilla JavaScript (`type="module"`) + inline SVG
-
----
-
-## Planned Project Structure
+## Project Structure
 
 ```text
 File_Compressor/
-├── Makefile                      # Builds build/huff and test runner
-├── implementation_plan.md
-├── README.md
-├── src/
-│   └── c/                        # 100% Pure C11 Backend
-│       ├── huffman.h             # Shared structs & function prototypes
-│       ├── frequency.c           # Person A: O(n) byte frequency counter
-│       ├── min_heap.c            # Person A: Binary Min-Heap from scratch
-│       ├── huffman_tree.c        # Person A: Greedy tree builder + merge step recorder
-│       ├── code_table.c          # Person A: DFS prefix code generator + Shannon entropy
-│       ├── encoder.c             # Person A: C BitWriter + .huff binary encoder
-│       ├── decoder.c             # Person B: C BitReader + header validator + tree-walk decoder
-│       ├── json_export.c         # Person B: JSON serializer + Base64 encoder
-│       ├── http_server.c         # Person B: Pure C HTTP/1.1 server serving public/ & /api/*
-│       └── main.c                # Person B: Entry point (Web server & CLI modes)
-├── tests/
-│   └── test_huffman.c            # Person B: Automated C round-trip & edge-case tests
-└── public/                       # Plain HTML / CSS / Vanilla JS Frontend
-    ├── index.html
-    ├── styles.css
+├── Makefile
+├── samples/sample.txt
+├── src/                      # C: all DSA logic
+│   ├── huffman.h             # shared structs + prototypes
+│   ├── frequency.c           # A
+│   ├── min_heap.c            # A
+│   ├── huffman_tree.c        # A
+│   ├── code_table.c          # A
+│   ├── encoder.c             # A
+│   ├── decoder.c             # B
+│   ├── json_export.c         # B
+│   ├── file_util.c           # B
+│   └── main.c                # B
+├── server/server.py          # B  (Python standard library only)
+├── tests/test_huffman.c      # B
+└── public/
+    ├── index.html, styles.css
     └── js/
-        ├── app.js                # Tab switching & fetch('/api/*') wiring
-        ├── statsView.js          # Person A: Size reduction & Shannon entropy dashboard
-        ├── freqTableView.js      # Person A: Sortable frequency & prefix code table
-        ├── bitPreviewView.js     # Person A: 8-bit binary vs Huffman bitstream preview
-        ├── treeSvgView.js        # Person B: Recursive SVG tree layout + DFS path highlight
-        ├── stepPlayerView.js     # Person B: Min-Heap merge step-playback state machine
-        └── decompressView.js     # Person B: .huff upload UI & restored .txt download
+        ├── app.js, labels.js                                # shared
+        ├── statsView.js, freqTableView.js, bitPreviewView.js # A
+        └── treeSvgView.js, stepPlayerView.js, decompressView.js # B
 ```
+
+## Team Split
+
+- **Person A: Compression engine and metrics UI.** Frequency counter, min-heap, tree builder + merge-step recorder + `free_huffman_tree`, DFS codes + entropy, BitWriter / `.huff` encoder. Views: stats, frequency table, bit preview.
+- **Person B: Decompression engine, glue, tests and tree/playback UI.** BitReader + header validation + tree-walk decoder, JSON report writer, file helpers, `main.c` CLI, `server.py`, C test suite. Views: SVG tree (zoom/pan/path highlight), merge-step player, decompress view.
 
 ---
 
-## Team Division (2 Contributors — Balanced Technical Split)
+## Build & Run
 
-Both contributors own **core C programming + DSA logic** and **frontend visualization modules**:
-
-- **Person A — C Compression Engine, BitWriter & Metrics UI**:
-  - **C Backend**: `frequency.c`, `min_heap.c` (Binary Min-Heap from scratch), `huffman_tree.c` (tree builder + step snapshots + memory cleanup), `code_table.c` (DFS codes + Shannon entropy), and `encoder.c` (`BitWriter` + `.huff` encoder).
-  - **Frontend**: `statsView.js`, `freqTableView.js`, and `bitPreviewView.js`.
-- **Person B — C Decompression Engine, C HTTP Server, Tree Layout & Test Suite**:
-  - **C Backend**: `decoder.c` (`BitReader` + `.huff` header parser/validator + tree-walk decoder), `json_export.c` (JSON + Base64), `http_server.c` (pure C HTTP server), `main.c`, and `tests/test_huffman.c`.
-  - **Frontend**: `treeSvgView.js` (recursive SVG tree layout algorithm + DFS path highlight), `stepPlayerView.js` (merge playback state machine), and `decompressView.js`.
-
----
-
-## Building & Running
-
-### 1. Compile the C Backend
+Requirements: `gcc` (MinGW on Windows) and Python 3.
 
 ```powershell
-# Windows (MinGW / GCC):
-gcc -std=c11 -Wall -Wextra -O2 src/c/*.c -o build/huff.exe -lws2_32 -lm
-
-# Linux / macOS:
-gcc -std=c11 -Wall -Wextra -O2 src/c/*.c -o build/huff -lm
+make
+python server/server.py
 ```
 
-### 2. Run the Web App (Pure C Server)
+Open http://localhost:8000.
+
+Command line only:
 
 ```powershell
-# Starts the built-in C HTTP server on http://localhost:8080
-./build/huff.exe
-```
-
-Then open `http://localhost:8080` in your browser.
-
-### 3. Run via CLI (Direct C Demo)
-
-```powershell
-# Compress a .txt file
-./build/huff.exe compress sample.txt sample.huff
-
-# Decompress back to .txt
-./build/huff.exe decompress sample.huff restored.txt
-```
-
-### 4. Run C Tests (once implemented)
-
-```powershell
+./build/huff.exe compress samples/sample.txt out.huff report.json
+./build/huff.exe decompress out.huff back.txt
+fc /b samples\sample.txt back.txt
 make test
 ```
 
@@ -158,4 +115,5 @@ make test
 
 ## Future Scope
 
-- **PDF & Binary File Support**: Because the C engine already encodes raw bytes (`0–255`), relaxing the frontend `.txt` filter allows compressing any file into `.huff`; direct `.pdf` output would require PDF container stream recompression (`FlateDecode`) and image downsampling.
+- The C engine is byte-based, so `.pdf` and other binary files already compress to `.huff`. Only the upload filter would need to change.
+- `server.py` could be replaced by a C HTTP server if a 100% C stack is required.

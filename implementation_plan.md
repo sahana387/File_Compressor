@@ -1,226 +1,372 @@
-# Huffman File Compressor & Decompressor — Two-Person Implementation Plan (100% Pure C Backend + Plain HTML/CSS/JS Frontend)
+# Huffman File Compressor & Decompressor — Two-Person Implementation Plan
 
-A **Data Structures & Algorithms (DSA)** course project whose **entire backend—including the HTTP server, compression, decompression, and all data structures—is written in C (C11)**, paired with a **plain HTML, CSS, and Vanilla JavaScript** frontend (no Python, no Node, no React, no external libraries).
+A **DSA course project**. **All compression/decompression logic and data structures are in C (C11)**. A **plain HTML + CSS + JavaScript** page lets you upload files, download results, and see the algorithm step by step.
 
-It compresses `.txt` files into a compact binary `.huff` format, decompresses `.huff` files back to the exact original `.txt`, displays size-reduction & Shannon entropy metrics, and visualizes the Huffman tree and Min-Heap merges step by step.
+**Design goal: every line must be explainable in the viva.** So:
 
-Both contributors share **equal C systems/DSA programming and frontend/visualization responsibilities**.
+- **C does all the DSA work** and is a normal command-line program (`huff.exe compress ...` / `huff.exe decompress ...`).
+- **A tiny Python server (`server.py`, standard library only, ~50 lines)** connects the browser to the C program. It just saves the upload to a file, runs `huff.exe`, and sends back the JSON. **No compression logic in Python.** This replaces writing a socket server in C, which is long and hard to explain.
+- **No Base64, no JSON escaping in C.** Output files are downloaded by URL, and C prints only numbers and `"0101"` strings into JSON. JS turns byte numbers into characters.
+- **No frameworks, no npm, no pip packages.** Plain `<script>` tags in the frontend.
+- **`malloc` / `free` are used** for tree nodes, the heap array, file buffers and the merge-step list, and everything is freed at the end.
 
 ---
 
-## 1. Tech Stack & Architecture (Zero Python, Zero Frameworks)
+## 1. Features (all kept)
 
-- **Backend & Built-in HTTP Server**: **100% Pure C (C11)** compiled with `gcc` / `Makefile`.
-  - Uses standard C headers (`<stdio.h>`, `<stdlib.h>`, `<stdint.h>`, `<string.h>`, `<math.h>`) plus thin `#ifdef _WIN32` Winsock2 (`-lws2_32`) / POSIX (`<sys/socket.h>`) socket wrapper in `http_server.c`—zero third-party libraries required.
-  - Compiles into a single executable (`build/huff.exe` on Windows, `build/huff` on Linux/macOS) supporting **both** Web Server mode (`./build/huff` → `http://localhost:8080`) and direct CLI mode (`./build/huff compress ...`, `./build/huff decompress ...`).
-- **Frontend**: Plain `public/index.html` + `public/styles.css` + modular Vanilla JavaScript (`type="module"`), generating inline **SVG** diagrams (`document.createElementNS`).
-- **Clean Binary HTTP Transfer (No `multipart/form-data` complexity in C)**:
-  - The browser sends the uploaded file's raw `ArrayBuffer` directly as the `POST` body (`Content-Type: application/octet-stream`, filename in query param `?name=...`).
-  - The C server reads `Content-Length` bytes, runs compression/decompression, and responds with a single JSON payload containing all visualization data **plus** the Base64-encoded `.huff` (or restored `.txt`) file for instant browser download.
+| # | Feature | Where |
+| :--- | :--- | :--- |
+| 1 | Upload `.txt` in the browser → download real binary `.huff` | `server.py` + C encoder |
+| 2 | Upload `.huff` → download the exact original `.txt` | `server.py` + C decoder |
+| 3 | Works from the command line too (no browser needed) | `main.c` |
+| 4 | Stats: original size, total `.huff` size, payload-only size, % reduction, compression ratio, avg bits/byte vs 8, Shannon entropy, coding efficiency % | C computes, `statsView.js` shows |
+| 5 | Frequency & code table: byte, label (`Space`, `\n`, `\t`), count, probability, code, code length, bits saved; **sortable**; click a row → highlight its path in the tree | `freqTableView.js` |
+| 6 | Huffman tree as SVG, `0`/`1` edge labels, **zoom & pan**, **root-to-leaf path highlight** | `treeSvgView.js` |
+| 7 | Step-by-step heap merge playback: **Reset, Prev, Play/Pause, Next, scrubber**, shows heap contents after each merge | `stepPlayerView.js` |
+| 8 | Bit preview: first 32 characters, 8-bit ASCII vs Huffman bits side by side | `bitPreviewView.js` |
+| 9 | Decompress view: restored text preview, rebuilt tree, sizes, error banner for corrupt files | `decompressView.js` |
+| 10 | Edge cases: empty file, single repeated byte, ties, corrupt/truncated `.huff` → clear error (HTTP 400 / exit code 1) | C + `server.py` |
+| 11 | Automated round-trip tests in C | `tests/test_huffman.c` |
 
-### High-Level Data Flow
+---
 
-```mermaid
-flowchart LR
-    subgraph Frontend["Plain HTML / CSS / Vanilla JS (public/)"]
-        U1["Upload .txt (raw ArrayBuffer)"] --> API1["POST /api/compress?name=..."]
-        U2["Upload .huff (raw ArrayBuffer)"] --> API2["POST /api/decompress?name=..."]
-        VIZ["Metrics, Freq Table, SVG Tree, Step Playback, Bit Preview"]
-        DL1["Download .huff (from Base64)"]
-        DL2["Download Restored .txt"]
-    end
+## 2. How It Works
 
-    subgraph CServer["100% Pure C11 Backend & HTTP Server (src/c/)"]
-        API1 --> HTTP["http_server.c (Static files + API)"]
-        API2 --> HTTP
-        HTTP --> PA["Person A: Freq Map -> Min-Heap -> Huffman Tree -> DFS Codes -> BitWriter + Entropy"]
-        PA --> JSON1["json_export.c (viz JSON + Base64 .huff)"]
-        JSON1 --> VIZ
-        JSON1 --> DL1
-        HTTP --> PB["Person B: Header Parser -> Rebuild Tree -> BitReader Tree-Walk Decoder"]
-        PB --> JSON2["json_export.c (restored text + tree JSON)"]
-        JSON2 --> DL2
-    end
+```text
+ Browser (public/)                 server.py (Python)                    huff.exe (C)
+ ─────────────────                 ──────────────────                    ────────────
+ pick sample.txt ── POST /api/compress ──► save body to work/input.txt
+                                          run: huff compress work/input.txt
+                                               work/output.huff work/report.json ──► does ALL the Huffman work
+                                          read work/report.json ◄─────────────────── writes .huff + report.json
+ draw stats/table/tree/steps ◄── JSON ────┘
+ "Download .huff" = link to /work/output.huff  (served as a normal file)
+
+ pick sample.huff ─ POST /api/decompress ─► save to work/input.huff
+                                          run: huff decompress work/input.huff
+                                               work/restored.txt work/report.json ──► rebuilds tree, decodes bits
+ draw restored view ◄── JSON ─────────────┘   (if huff exits with 1 → server returns 400 + error text)
+ "Download .txt" = link to /work/restored.txt
 ```
 
-### Project Directory Structure & File Ownership
+The browser sends the file's raw bytes as the POST body (`fetch(url, { method: "POST", body: file })`), so there is no form/multipart parsing.
+
+---
+
+## 3. Project Structure & Ownership
 
 ```text
 File_Compressor/
-├── Makefile                      # Compiles C backend & tests (gcc -std=c11 -Wall -Wextra -O2)
-├── implementation_plan.md
+├── Makefile                  # SHARED  make / make test / make clean
 ├── README.md
-├── src/
-│   └── c/                        # 100% PURE C11 BACKEND
-│       ├── huffman.h             # SHARED: C structs & function prototypes (Day 1)
-│       ├── frequency.c           # PERSON A: O(n) byte frequency counter (uint32_t[256])
-│       ├── min_heap.c            # PERSON A: Binary Min-Heap from scratch
-│       ├── huffman_tree.c        # PERSON A: Tree builder + merge step recorder + free_tree()
-│       ├── code_table.c          # PERSON A: DFS prefix code generator + Shannon entropy
-│       ├── encoder.c             # PERSON A: C BitWriter + .huff binary encoder (in-memory/file)
-│       ├── decoder.c             # PERSON B: C BitReader + header validator + tree-walk decoder
-│       ├── json_export.c         # PERSON B: JSON serializer + Base64 encoder
-│       ├── http_server.c         # PERSON B: Pure C HTTP/1.1 server (Winsock2/POSIX) serving public/ & /api/*
-│       └── main.c                # PERSON B: Entry point (Web server mode & CLI mode)
+├── implementation_plan.md
+├── samples/sample.txt        # SHARED  demo input
+├── src/                      # ── C (all the DSA logic) ──
+│   ├── huffman.h             # SHARED  structs + prototypes (the contract)
+│   ├── frequency.c           # A  count each byte's frequency
+│   ├── min_heap.c            # A  binary min-heap of HuffmanNode* (malloc'd array)
+│   ├── huffman_tree.c        # A  build tree (malloc nodes), record merge steps, free tree
+│   ├── code_table.c          # A  DFS codes + entropy + avg code length
+│   ├── encoder.c             # A  BitWriter + .huff writer + fills CompressResult
+│   ├── decoder.c             # B  BitReader + header check + tree-walk decoder
+│   ├── json_export.c         # B  write compress / decompress report.json with fprintf
+│   ├── file_util.c           # B  read whole file into malloc'd buffer, write buffer to file
+│   └── main.c                # B  command-line entry: compress / decompress
+├── server/
+│   └── server.py             # B  tiny bridge: serves public/, runs huff.exe for /api/*
 ├── tests/
-│   └── test_huffman.c            # PERSON B: C unit & round-trip test suite (memcmp verification)
-└── public/                       # PLAIN HTML / CSS / VANILLA JS FRONTEND
-    ├── index.html                # SHARED: Compress & Decompress UI shell (Day 1)
-    ├── styles.css                # SHARED: Clean academic theme, grid, tables, SVG styles
+│   └── test_huffman.c        # B  round-trip + edge-case tests
+├── work/                     # (created at runtime, in .gitignore) temp uploads & outputs
+└── public/                   # ── Frontend ──
+    ├── index.html            # SHARED  Compress / Decompress tabs, <script> tags
+    ├── styles.css            # SHARED
     └── js/
-        ├── app.js                # SHARED: Tab switching & fetch('/api/*') wiring
-        ├── statsView.js          # PERSON A: Size reduction & Shannon entropy dashboard
-        ├── freqTableView.js      # PERSON A: Sortable frequency & prefix code table
-        ├── bitPreviewView.js     # PERSON A: 8-bit binary vs Huffman code comparison
-        ├── treeSvgView.js        # PERSON B: Recursive SVG tree layout + DFS path highlight
-        ├── stepPlayerView.js     # PERSON B: Min-Heap merge step-playback state machine
-        └── decompressView.js     # PERSON B: .huff upload UI & restored .txt download
+        ├── app.js            # SHARED  tab switching, upload → fetch → call views
+        ├── labels.js         # SHARED  byteLabel(b): 32→"Space", 10→"\n", 9→"\t"
+        ├── statsView.js      # A
+        ├── freqTableView.js  # A
+        ├── bitPreviewView.js # A
+        ├── treeSvgView.js    # B
+        ├── stepPlayerView.js # B
+        └── decompressView.js # B
 ```
 
 ---
 
-## 2. Shared Contracts (Agree Together First — ~1 Hour)
+## 4. Shared Contract: `src/huffman.h`
 
-Both teammates finalize `src/c/huffman.h`, the `.huff` binary header, and the JSON API payload on Day 1.
+Write this **together first**. Then each person works only in their own files.
 
-### Binary `.huff` File Format (Shared Encoder & Decoder Spec)
+```c
+#ifndef HUFFMAN_H
+#define HUFFMAN_H
 
-Using a byte-level (`0–255`, `uint8_t`) alphabet in C avoids multi-byte UTF-8 string pitfalls, bounds the Min-Heap to at most **256 leaf nodes**, and keeps memory management deterministic:
+#include <stdint.h>
+#include <stddef.h>
+#include <stdio.h>
 
-| Field | Size | Description |
+#define MAX_SYMBOLS  256    /* a byte has 256 possible values          */
+#define MAX_CODE_LEN 256    /* longest code is 255 bits + '\0'         */
+#define PREVIEW_LEN  32     /* how many bytes the bit preview shows    */
+
+/* ---------- Tree ---------- */
+typedef struct HuffmanNode {
+    uint32_t freq;                  /* count of bytes under this node             */
+    int symbol;                     /* 0..255 for a leaf, -1 for internal node    */
+    int id;                         /* unique number: leaves 0..k-1, then k, k+1… */
+    struct HuffmanNode *left;       /* bit 0 */
+    struct HuffmanNode *right;      /* bit 1 */
+} HuffmanNode;
+
+HuffmanNode *new_node(uint32_t freq, int symbol, int id,
+                      HuffmanNode *left, HuffmanNode *right);   /* malloc */
+void free_huffman_tree(HuffmanNode *root);                     /* post-order free */
+
+/* ---------- Min-heap (priority queue) ---------- */
+typedef struct {
+    HuffmanNode **items;            /* malloc'd array of node pointers */
+    int size;
+    int capacity;
+} MinHeap;
+
+MinHeap     *heap_create(int capacity);
+void         heap_push(MinHeap *h, HuffmanNode *node);
+HuffmanNode *heap_pop(MinHeap *h);
+void         heap_free(MinHeap *h);         /* frees the array, NOT the nodes */
+
+/* ---------- Merge steps (for playback) ---------- */
+typedef struct {
+    HuffmanNode *left;              /* 1st popped (smallest)      */
+    HuffmanNode *right;             /* 2nd popped                 */
+    HuffmanNode *merged;            /* new parent pushed back     */
+    int heap_ids[MAX_SYMBOLS];      /* ids in the heap after push */
+    int heap_size;
+} MergeStep;
+
+/* Builds the tree from freq[]. If steps != NULL, *steps gets a malloc'd
+   array of merges and *step_count its length (caller frees it).
+   Returns root, or NULL if all frequencies are 0 (empty file). */
+HuffmanNode *build_huffman_tree(const uint32_t freq[MAX_SYMBOLS],
+                                MergeStep **steps, int *step_count);
+
+/* ---------- Frequencies & codes ---------- */
+void   count_frequencies(const uint8_t *data, size_t n, uint32_t freq[MAX_SYMBOLS]);
+void   build_code_table(const HuffmanNode *root, char codes[MAX_SYMBOLS][MAX_CODE_LEN]);
+double shannon_entropy(const uint32_t freq[MAX_SYMBOLS], size_t total);
+double average_code_length(const uint32_t freq[MAX_SYMBOLS],
+                           char codes[MAX_SYMBOLS][MAX_CODE_LEN], size_t total);
+
+/* ---------- Results passed to json_export.c ---------- */
+typedef struct {
+    uint32_t freq[MAX_SYMBOLS];
+    char codes[MAX_SYMBOLS][MAX_CODE_LEN];
+    HuffmanNode *root;
+    MergeStep *steps;
+    int step_count;
+    uint8_t preview[PREVIEW_LEN];   /* first bytes of input, for bit preview */
+    int preview_len;
+    size_t original_bytes;
+    size_t payload_bytes;           /* packed bits only      */
+    size_t total_bytes;             /* header + payload      */
+    double entropy;
+    double avg_bits;
+} CompressResult;
+
+typedef struct {
+    uint32_t freq[MAX_SYMBOLS];
+    char codes[MAX_SYMBOLS][MAX_CODE_LEN];
+    HuffmanNode *root;
+    size_t compressed_bytes;
+    size_t restored_bytes;
+} DecompressResult;
+
+/* ---------- Person A ---------- */
+int compress_file(const char *in_path, const char *out_path, CompressResult *r);  /* 0 = ok */
+void free_compress_result(CompressResult *r);
+
+/* ---------- Person B ---------- */
+int decompress_file(const char *in_path, const char *out_path,
+                    DecompressResult *r, char *err, size_t err_size);              /* 0 = ok */
+void free_decompress_result(DecompressResult *r);
+
+int write_compress_json(const char *path, const char *file_name, const CompressResult *r);
+int write_decompress_json(const char *path, const char *file_name, const DecompressResult *r);
+
+uint8_t *read_file(const char *path, size_t *size);            /* malloc'd, caller frees */
+int      write_file(const char *path, const uint8_t *data, size_t size);
+
+#endif
+```
+
+**Where `malloc` is used (good viva topic):**
+
+| What | Allocated in | Freed in |
 | :--- | :--- | :--- |
-| **Magic Bytes** | 4 bytes | `"HUFF"` (`0x48 0x55 0x46 0x46`) to validate `.huff` files |
-| **Original File Size** | 4 bytes (`uint32_t`, LE) | Exact byte count so trailing padding bits in the last byte are ignored |
-| **Unique Symbol Count ($k$)** | 2 bytes (`uint16_t`, LE) | Number of distinct byte values (`1–256`) |
-| **Frequency Table** | $k \times 5$ bytes | Per entry: byte value (`uint8_t`, 1 byte) + count (`uint32_t`, 4 bytes) |
-| **Packed Bitstream** | $\lceil \text{totalBits} / 8 \rceil$ bytes | Huffman bits packed MSB-first into bytes |
+| Every `HuffmanNode` | `new_node` | `free_huffman_tree` (post-order: children first, then parent) |
+| Heap array `items` | `heap_create` | `heap_free` |
+| Merge step list | `build_huffman_tree` | `free_compress_result` |
+| Whole input file buffer | `read_file` | after encoding/decoding finishes |
+| Output byte buffer (grows ×2 with `realloc`) | `BitWriter` in `encoder.c` / decoded output in `decoder.c` | after writing to disk |
 
-> [!NOTE]
-> **Small-file overhead note:** On very small `.txt` files (under ~100 bytes), storing the header can make `.huff` slightly larger than the original `.txt`. Showing **both** *Total `.huff` Size (with header)* and *Encoded Payload Size (bits only)* makes this transparent to evaluators.
+---
 
-### JSON API Response Schema (Returned by C `http_server.c` to Vanilla JS)
+## 5. `.huff` Binary Format
 
-**`POST /api/compress?name=sample.txt`** (Request body: raw `.txt` bytes):
+| Field | Size | Meaning |
+| :--- | :--- | :--- |
+| Magic | 4 bytes | `'H' 'U' 'F' 'F'` |
+| Original size | 4 bytes, little-endian | bytes in original file (decoder stops here, ignores padding bits) |
+| Symbol count `k` | 2 bytes, little-endian | distinct byte values, 0–256 |
+| Frequency table | `k × 5` bytes | 1 byte symbol + 4 byte count |
+| Packed bits | rest | Huffman bits, 8 per byte, first bit in the highest position (MSB) |
+
+- Multi-byte numbers are written byte-by-byte with shifts (`x & 0xFF`, `(x >> 8) & 0xFF`, …), so it's the same on every machine.
+- The decoder **rebuilds the same tree** by calling the same `build_huffman_tree()` with the same frequencies. Ties are broken by **smaller `id` first**, and leaves get ids in byte order (0..255), so the tree is always identical.
+- Small files (< ~100 bytes) can get **bigger** because of the header. That's why the stats show both *total* and *payload-only* size.
+
+---
+
+## 6. JSON Reports (C → Python → JS)
+
+**Compress (`report.json`):**
 
 ```json
 {
+  "mode": "compress",
   "fileName": "sample.txt",
-  "originalSizeBytes": 1024,
-  "compressedPayloadBytes": 512,
-  "compressedTotalBytes": 560,
+  "originalBytes": 1024,
+  "payloadBytes": 512,
+  "totalBytes": 560,
   "reductionPercent": 45.31,
-  "avgBitsPerSymbol": 4.0,
-  "shannonEntropy": 3.88,
-  "codingEfficiencyPercent": 97.0,
-  "compressedBase64": "SFVGRg...",
-  "frequencies": [
-    { "byte": 101, "label": "e", "count": 120, "probability": 0.117, "code": "10", "bitsSaved": 720 }
+  "compressionRatio": 1.83,
+  "avgBits": 4.00,
+  "entropy": 3.88,
+  "efficiencyPercent": 97.0,
+  "symbols": [
+    { "byte": 101, "count": 120, "probability": 0.1172, "code": "010", "bitsSaved": 600 }
   ],
-  "treeRoot": {
-    "id": 12,
-    "symbol": -1,
-    "label": "1024",
-    "freq": 1024,
-    "left": { "...": "..." },
-    "right": { "...": "..." }
-  },
-  "buildSteps": [
-    {
-      "stepIndex": 1,
-      "left": { "id": 1, "label": "z", "freq": 2 },
-      "right": { "id": 2, "label": "q", "freq": 3 },
-      "merged": { "id": 257, "label": "5", "freq": 5 },
-      "heapSnapshot": [ { "id": 257, "label": "5", "freq": 5 } ]
-    }
+  "tree": { "id": 40, "freq": 1024, "symbol": -1,
+            "left": { "id": 3, "freq": 120, "symbol": 101, "left": null, "right": null },
+            "right": { "...": "..." } },
+  "steps": [
+    { "left": 1, "right": 2, "merged": 21, "heap": [5, 21, 7] }
   ],
-  "preview": [
-    { "byte": 104, "label": "h", "asciiBits": "01101000", "huffmanBits": "101" }
-  ]
+  "preview": [ { "byte": 104, "code": "1011" } ]
 }
 ```
 
-**`POST /api/decompress?name=sample.txt.huff`** (Request body: raw `.huff` bytes):
+**Decompress (`report.json`):** `mode: "decompress"`, `fileName`, `compressedBytes`, `restoredBytes`, `symbols`, `tree`. The restored text itself is loaded by the browser from `/work/restored.txt`.
 
-```json
-{
-  "restoredFileName": "sample.txt",
-  "compressedSizeBytes": 560,
-  "restoredSizeBytes": 1024,
-  "restoredBase64": "aGVsbG8uLi4=",
-  "treeRoot": { "...": "..." },
-  "frequencies": [ "..." ]
-}
+- `tree` is printed by a **recursive** function `write_node(FILE*, HuffmanNode*)`: print my fields, then recurse left, then right (`null` if no child).
+- `steps[].left/right/merged/heap` are node **ids**. JS finds the freq of each id from the tree.
+- `bitsSaved = count × (8 − code length)`. `efficiency = entropy / avgBits × 100`.
+- On error, C prints one line to **stderr** (e.g. `Error: not a .huff file (bad magic)`) and exits with code `1`. `server.py` sends that line back with HTTP `400`.
+
+---
+
+## 7. Work Split
+
+### Person A: Compression Engine + Metric Views
+
+| File | Functions | Plain explanation |
+| :--- | :--- | :--- |
+| `frequency.c` | `count_frequencies` | `for` each byte: `freq[data[i]]++`. O(n) |
+| `min_heap.c` | `heap_create`, `heap_push`, `heap_pop`, `heap_free`, `sift_up`, `sift_down`, `node_less` | Array heap: parent `(i-1)/2`, children `2i+1`, `2i+2`. `node_less(a,b)`: smaller freq first; on tie, smaller id. O(log k) per push/pop |
+| `huffman_tree.c` | `new_node`, `build_huffman_tree`, `free_huffman_tree` | Make a leaf for each used byte (ids in byte order) → push all → while heap has ≥ 2: pop a, pop b, `new_node(a->freq + b->freq, -1, next_id++, a, b)`, push it, save a `MergeStep` (copy heap ids). Last node is the root. One distinct byte → root is the single leaf |
+| `code_table.c` | `build_code_table`, static `dfs`, `shannon_entropy`, `average_code_length` | DFS with a `path` buffer: going left appends `'0'`, going right appends `'1'`, at a leaf `strcpy(codes[symbol], path)`. Single-leaf tree → `"0"`. `H = −Σ p·log2 p`, `avg = Σ p·len` |
+| `encoder.c` | `BitWriter`, `bw_init`, `bw_write_bit`, `bw_flush`, `put_u32`, `put_u16`, `compress_file`, `free_compress_result` | `read_file` → count → build tree → codes → write header → for each byte, for each char in its code: `cur = (cur << 1) \| bit; if (++n == 8) emit`. Flush pads the last byte with zeros. Write buffer with `write_file`, fill `CompressResult` |
+| `statsView.js` | `renderStats(report)` | Cards for all the stats + a % reduction bar |
+| `freqTableView.js` | `renderFreqTable(report, onRowClick)` | Table rows from `report.symbols`; clicking a header sorts by that column (`array.sort`); clicking a row calls `onRowClick(byte)` → tree highlights the path |
+| `bitPreviewView.js` | `renderBitPreview(report)` | For each preview item: `byte.toString(2).padStart(8, "0")` vs `code`, then totals (8 × n bits vs Huffman bits) |
+
+### Person B: Decompression Engine, Glue, Tests & Tree/Playback Views
+
+| File | Functions | Plain explanation |
+| :--- | :--- | :--- |
+| `file_util.c` | `read_file`, `write_file` | `fopen "rb"` → `fseek` to end, `ftell` = size → `rewind` → `malloc(size)` → `fread`. Write: `fopen "wb"` + `fwrite` |
+| `decoder.c` | `BitReader`, `br_read_bit` | Holds `data`, `size`, `byte_pos`, `bit_pos`. Bit = `(data[byte_pos] >> (7 - bit_pos)) & 1`; move `bit_pos`, and after 8 move to next byte. Returns `-1` if out of data |
+| `decoder.c` | `get_u32`, `get_u16` | `b[0] \| b[1] << 8 \| b[2] << 16 \| b[3] << 24` |
+| `decoder.c` | `decompress_file`, `free_decompress_result` | `read_file` → check size ≥ 10 and magic `"HUFF"` → read original size, `k` (must be ≤ 256), check `10 + 5k` bytes exist → fill `freq[]` → `build_huffman_tree(freq, NULL, NULL)` → `malloc(original_size)` output → loop `original_size` times: `node = root; while (node is not leaf) { bit = br_read_bit(); if (bit < 0) error "truncated"; node = bit ? node->right : node->left; } out[i] = node->symbol;` → single-leaf tree: fill with that symbol → `write_file`. Fill `DecompressResult` (also `build_code_table` so the view can show codes) |
+| `json_export.c` | `write_compress_json`, `write_decompress_json`, static `write_node`, `write_symbols` | `fopen` + `fprintf`. Recursive `write_node` for the tree. Loops for symbols/steps/preview, printing `,` between items |
+| `main.c` | `main`, `print_usage` | `huff compress <in> <out.huff> [report.json]` / `huff decompress <in.huff> <out.txt> [report.json]`. On success: print summary, write report if given, return 0. On error: `fprintf(stderr, ...)`, return 1. Always free results |
+| `server/server.py` | `Handler.do_GET`, `Handler.do_POST`, `run_huff` | Extends Python's built-in `SimpleHTTPRequestHandler` (serves files for free). `/` → redirect to `/public/index.html`. POST: read `Content-Length` bytes → save to `work/` → `subprocess.run([HUFF, mode, in, out, report])` → if exit code ≠ 0, send 400 + stderr text; else send `report.json` contents |
+| `tests/test_huffman.c` | `round_trip`, `expect_fail`, `main` | Write data to a temp file → `compress_file` → `decompress_file` → `read_file` both → `memcmp`. Cases: empty, `"a"`, `"aaaa"`, `"ab"`, all 256 bytes, `\n\t` text, 1 MB random. `expect_fail`: bad magic, truncated file, `k = 300`. Prints `PASS/FAIL` count |
+| `treeSvgView.js` | `renderTree(svg, tree)`, `layout`, `highlightPath(byte)`, `highlightNodes(ids)`, zoom/pan handlers | **Layout:** in-order DFS; a leaf gets `x = leafCount++ × 40`; an internal node gets `x = (left.x + right.x) / 2`; `y = depth × 60`. Draw `<line>` + `0/1` label for each edge, then `<circle>` + `<text>`. **Path:** DFS from root to the leaf with that byte, adding class `highlight` along the way. **Zoom/pan:** change the SVG `viewBox` on mouse wheel (scale) and on mouse drag (move) |
+| `stepPlayerView.js` | `renderStepPlayer(report)`, `showStep(i)`, `play`, `pause` | State = `current` step index + `timer`. Buttons change `current` and call `showStep`. Play = `setInterval(next, 800)`, Pause = `clearInterval`. Scrubber = `<input type="range">`. `showStep` shows "a(freq) + b(freq) → new(freq)", the heap list, and calls `highlightNodes([left, right, merged])` |
+| `decompressView.js` | `renderDecompress(report)`, `showError(msg)` | Sizes, restored text (fetched from `/work/restored.txt`, first ~2000 chars), tree via `renderTree`, download link. Red banner if the server returned 400 |
+
+### Shared (Day 1, together)
+
+- `huffman.h`, `.huff` format, JSON formats (sections 4–6)
+- `Makefile`, `index.html`, `styles.css`, `labels.js`
+- `app.js`: tab switching; on upload → `fetch("/api/compress?name=" + encodeURIComponent(file.name), { method: "POST", body: file })` → if `!res.ok` show the error, else `res.json()` and call the views.
+
+---
+
+## 8. Build & Run
+
+```powershell
+make                                      # → build/huff.exe
+python server/server.py                   # → open http://localhost:8000
 ```
 
----
+Command line only (no browser):
 
-## 3. Balanced Work Split Across Two People
+```powershell
+./build/huff.exe compress samples/sample.txt out.huff report.json
+./build/huff.exe decompress out.huff back.txt
+fc /b samples\sample.txt back.txt         # "no differences encountered"
+make test
+```
 
-### Person A — C Compression Engine, BitWriter & Metrics Views
+Without make: `gcc -std=c11 -Wall -Wextra -O2 src/*.c -o build/huff.exe -lm`
+Tests: the Makefile compiles `tests/test_huffman.c` with every `src/*.c` file **except `main.c`** (the test file has its own `main`).
 
-**C Programming & DSA (`src/c/`):**
-1. **Frequency Counter (`frequency.c`)**: Count byte frequencies in $O(n)$ into `uint32_t freq[256]`, collect active symbols sorted deterministically by `(freq ASC, byte ASC)`.
-2. **Custom Binary Min-Heap (`min_heap.c`)**: Array-backed min-heap of `HuffmanNode*` (`heap_push`, `heap_pop`, `sift_up`, `sift_down`) with deterministic tie-breaking `(freq, min_symbol)` so encoder and decoder build identical trees.
-3. **Huffman Tree Builder & Step Logger (`huffman_tree.c`)**:
-   - Greedy $O(k \log k)$ tree construction recording `MergeStep` snapshots for visualization.
-   - Export `build_huffman_tree()` and `free_huffman_tree()` so Person B's decoder can reuse them cleanly with zero memory leaks.
-   - Handle edge cases: empty input (`0` bytes) and single-unique-byte files (assign 1-bit code `"0"`).
-4. **DFS Prefix Code Table & Shannon Entropy (`code_table.c`)**:
-   - Recursive DFS (`left = '0'`, `right = '1'`) populating `char codes[256][257]`.
-   - Compute Shannon Entropy $H = -\sum p_i \log_2(p_i)$ and coding efficiency $(H / \bar{L}) \times 100\%$.
-5. **C BitWriter & `.huff` Encoder (`encoder.c`)**:
-   - Bit accumulator (`uint8_t current_byte`, `int bit_count`) using `<<` and `|` to pack Huffman bits MSB-first into a dynamically grown byte buffer (plus helper to write to `FILE*` in CLI mode).
-   - Write the `"HUFF"` binary header and return compression metrics.
-
-**Plain HTML/JS UI (`public/js/`):**
-6. **`statsView.js`**: Render Original Size, Compressed `.huff` Size, Payload Size, % Size Reduction bar, Avg Bits/Byte, and Shannon Entropy efficiency.
-7. **`freqTableView.js`**: Render sortable table of byte/character labels (`Space`, `\n`, `\t`), counts, probabilities, Huffman codes, and bit savings; clicking a row triggers Person B's SVG path highlight.
-8. **`bitPreviewView.js`**: Render the first ~32 bytes showing 8-bit binary vs. Huffman bits side by side.
+**Requirements:** `gcc` (MinGW on Windows) and Python 3 (no extra packages).
 
 ---
 
-### Person B — C Decompression Engine, C HTTP Server, Tree Layout & Playback Visualizer
+## 9. Edge Cases
 
-**C Programming & Systems (`src/c/`, `tests/`):**
-1. **C BitReader & Binary `.huff` Decoder (`decoder.c`)**:
-   - Implement `BitReader` (`read_bit()` extracting MSB-first bits from a byte buffer using `>>` and `&`).
-   - Parse and validate `.huff` headers (verify `"HUFF"` magic bytes, validate `unique_count` and `original_size`, reject truncated/corrupt payloads cleanly with HTTP `400` / error code).
-   - Reconstruct the identical Huffman tree using `build_huffman_tree()`, then traverse bit-by-bit (`0` → left, `1` → right) for `original_size` bytes (handling single-node trees cleanly!).
-2. **C JSON Exporter & Base64 Encoder (`json_export.c`)**:
-   - Serialize `HuffmanNode*` recursively, `MergeStep[]` snapshots, prefix codes, stats, and Base64-encoded binary output into a dynamic C string buffer (properly escaping JSON strings).
-3. **Pure C HTTP/1.1 Server (`http_server.c`)**:
-   - Cross-platform C socket server (`<winsock2.h>` on Windows / `<sys/socket.h>` on Linux/macOS).
-   - Serves static files from `public/` safely (with MIME types for `.html`, `.css`, `.js` and `..` path-traversal checks).
-   - Parses `POST /api/compress` and `POST /api/decompress` `Content-Length` bodies and invokes `compress_buffer()` / `decompress_buffer()` directly in C—zero external processes or temp files needed!
-4. **C Entry Point & Build (`main.c`, `Makefile`)**:
-   - Runs HTTP server on `http://localhost:8080` by default, or CLI mode (`compress <in> <out>`, `decompress <in> <out>`).
-5. **C Round-Trip & Edge-Case Test Suite (`tests/test_huffman.c`)**:
-   - Automated C tests checking `decompress(compress(x)) == x` via `memcmp` for empty input, single-byte files (`"aaaa"`), newlines/tabs, binary/UTF-8 bytes, corrupt `.huff` headers, and large `.txt` files (100 KB+ / 1 MB+).
-
-**Plain HTML/JS Visualizer (`public/js/`):**
-6. **`treeSvgView.js`**: Implement a **recursive in-order + depth-level binary tree layout algorithm** computing non-overlapping `(x, y)` SVG coordinates for up to 256-leaf trees, with `0`/`1` edge labels, zoom/pan controls, and **DFS root-to-leaf path highlighting**.
-7. **`stepPlayerView.js`**: Build the Min-Heap merge **step-playback state machine** (`Reset`, `Prev`, `Play/Pause`, `Next`, scrubber) animating `buildSteps[]` returned by C.
-8. **`decompressView.js`**: `.huff` upload UI, error banner for corrupt files, restored text preview, reconstructed SVG tree view, and **"Download Restored (.txt)"** (decoding `restoredBase64` into a `Blob`).
+| Case | Behaviour |
+| :--- | :--- |
+| Empty file | `.huff` = header only (size 0, k 0). Decompress gives an empty file. Tree view shows "empty file" |
+| One distinct byte (`"aaaa"`) | Single-leaf tree, code `"0"`, 1 bit per byte. Decoder writes the symbol `size` times |
+| Equal frequencies | Tie broken by smaller id → same tree in encoder and decoder |
+| Bad magic / truncated / `k > 256` | C error message + exit 1 → server 400 → red banner |
+| Tiny file | `.huff` total may be bigger than the original; payload is still smaller. Shown in the stats |
+| Non-text bytes / UTF-8 | Works: C treats everything as bytes 0–255 |
 
 ---
 
-## 4. Phased Timeline & Git Workflow
+## 10. Timeline & Git
 
-| Phase | Joint (Day 1) | Person A | Person B |
+| Phase | Together | Person A | Person B |
 | :--- | :--- | :--- | :--- |
-| **Phase 1: Contract & Skeleton** | `src/c/huffman.h`, `Makefile`, `public/index.html`, `public/styles.css` | `frequency.c`, `min_heap.c` | `json_export.c`, `http_server.c` (static file serving), `main.c` |
-| **Phase 2: Core C Algorithms** | Verify `gcc` compiles cleanly (`-Wall -Wextra`) | `huffman_tree.c`, `code_table.c`, `encoder.c` | `decoder.c` (`BitReader` + header parser + tree decoder) + `/api/*` routes |
-| **Phase 3: Web UI & Visualizer** | Wire `public/js/app.js` | `statsView.js`, `freqTableView.js`, `bitPreviewView.js` | `treeSvgView.js`, `stepPlayerView.js`, `decompressView.js` |
-| **Phase 4: Testing & Polish** | End-to-end demo & viva prep | Fix compression edge cases / entropy accuracy | `tests/test_huffman.c` round-trip & large-file suite |
+| 1. Contract | `huffman.h`, `Makefile`, `index.html`, `styles.css`, `app.js`, hand-written sample `report.json` | `frequency.c`, `min_heap.c` | `file_util.c`, `main.c`, `server.py` (serves the page, runs `huff`) |
+| 2. Core C | Zero warnings with `-Wall -Wextra` | `huffman_tree.c`, `code_table.c`, `encoder.c` | `decoder.c`, `json_export.c` |
+| 3. Frontend | Real end-to-end upload works | `statsView.js`, `freqTableView.js`, `bitPreviewView.js` | `treeSvgView.js`, `stepPlayerView.js`, `decompressView.js` |
+| 4. Testing | Demo + viva practice | Fix encoder/metric bugs | `test_huffman.c`, edge cases |
 
-### Git Workflow (Zero Merge Conflicts)
-- Day 1: Agree on `src/c/huffman.h`, `public/index.html`, and `public/styles.css` on `main`.
-- Parallel work: Person A (`feat/c-encoder-metrics`) and Person B (`feat/c-decoder-visualizer`) own completely separate `.c` and `.js` files.
+Git: shared files go to `main` on day 1. Then A works on `feat/encoder`, B on `feat/decoder`. Each `.c`/`.js` file has one owner, so there are no merge conflicts.
 
 ---
 
-## 5. Future Extension: Adding `.pdf` Support Later
+## 11. Viva Prep — Person B
 
-Because the C backend already operates on **raw bytes (`0–255`)**:
-- **Raw `.huff` mode for any file**: Only the frontend `<input accept=".txt">` filter needs to be relaxed to allow `.pdf`—the entire C Min-Heap, Huffman tree, BitWriter, BitReader, and HTTP server already support arbitrary binary bytes!
-- **Direct `.pdf` output**: Requires PDF container parsing, `FlateDecode` stream re-compression, and image downsampling (a separate container-level pipeline).
+- **Why is decoding unambiguous?** Huffman codes are *prefix-free*: every symbol is a leaf, so no code is the start of another. The first leaf reached is the answer.
+- **How does the decoder get the tree?** It reads the frequency table and calls the **same** `build_huffman_tree()`. Deterministic tie-breaking (by id) gives the identical tree.
+- **`br_read_bit`?** `(byte >> (7 - bit_pos)) & 1` picks bit number `bit_pos` counting from the left (MSB first, same order the encoder wrote).
+- **Why store the original size?** The last byte is padded with 0s. Stopping after `original_size` symbols means padding is never decoded.
+- **How is memory freed?** `free_huffman_tree` is post-order: free left subtree, free right subtree, then the node (freeing the parent first would lose the child pointers). Buffers from `read_file` and the output buffer are freed after use.
+- **Decoding complexity?** O(total bits): each bit moves one level down the tree.
+- **Why Python?** Only as a messenger between browser and C. It has no Huffman logic. A C socket server would add ~300 lines of networking code unrelated to DSA. The same `huff.exe` works fully from the command line.
+- **Tree layout without overlap?** In-order walk gives each leaf its own x column. Parents sit at the midpoint of their children, and y = depth.
+- **Why HTTP 400?** It's the standard "bad request" code. The C program's exit code 1 means the input was invalid.
+
+---
+
+## 12. Future Scope
+
+- Any file type (`.pdf`, images) already works at the C level since it's byte-based; only the upload `accept=".txt"` filter would change.
+- Replace `server.py` with a C HTTP server if the course later requires 100% C.

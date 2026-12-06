@@ -175,6 +175,7 @@ code, .mono { font-family: Consolas, monospace; }
 .frequency-table td { font-variant-numeric: tabular-nums; }
 .frequency-table tr.most-frequent td { background: #fff7df; }
 .frequency-table tr { cursor: pointer; }
+.frequency-table tr.selected td { background: #dbeafe; font-weight: 600; }
 .table-sort {
     margin: 0;
     padding: 2px 4px;

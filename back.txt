@@ -1,0 +1,5 @@
+Huffman coding is a lossless data compression algorithm.
+The idea is to assign variable-length codes to input characters.
+Characters that appear often get short codes, and rare characters get long codes.
+No code is a prefix of another code, so the bits can be decoded without any separators.
+This makes the compressed file smaller while keeping every single byte of the original.

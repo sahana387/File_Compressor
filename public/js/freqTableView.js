@@ -1,7 +1,9 @@
 /*
  * freqTableView.js (Person A)
- * Sortable byte-frequency/code table. Selecting a row asks the tree view
- * to highlight the corresponding root-to-leaf path.
+ * One sortable table with a row per distinct byte in the file:
+ *   Character | Byte code | Fixed 8-bit code | Frequency | Huffman code | Code length | Bits saved
+ * Clicking a row selects it and asks the tree view to highlight that
+ * character's root-to-leaf path.
  */
 
 function renderFreqTable(container, report, onRowClick) {
@@ -13,28 +15,50 @@ function renderFreqTable(container, report, onRowClick) {
         return;
     }
 
+    // Small helpers so every column computes its value the same way.
+    function codeOf(s) { return String(s.code || ""); }
+    function bitsSavedOf(s) { return Number(s.count) * (8 - codeOf(s).length); }
+    function hex(b) { return "0x" + b.toString(16).toUpperCase().padStart(2, "0"); }
+
+    // Each column: what to show in the cell (text) and what to sort by (value).
     const columns = [
-        { key: "byte", label: "Byte", value: function (s) { return Number(s.byte); } },
-        { key: "label", label: "Symbol", value: function (s) { return byteLabel(Number(s.byte)); } },
-        { key: "count", label: "Frequency", value: function (s) { return Number(s.count); } },
-        { key: "probability", label: "Probability", value: function (s) { return Number(s.probability); } },
-        { key: "code", label: "Huffman code", value: function (s) { return String(s.code || ""); } },
-        { key: "length", label: "Code length", value: function (s) { return String(s.code || "").length; } },
-        { key: "bitsSaved", label: "Bits saved", value: function (s) {
-            return Number(s.count) * (8 - String(s.code || "").length);
-        } }
+        { key: "char",   label: "Character",
+          value: function (s) { return byteLabel(Number(s.byte)); },
+          text:  function (s) { return byteLabel(Number(s.byte)); } },
+        { key: "byte",   label: "Byte code",
+          value: function (s) { return Number(s.byte); },
+          text:  function (s) { return Number(s.byte) + " (" + hex(Number(s.byte)) + ")"; } },
+        { key: "fixed",  label: "Fixed 8-bit code", mono: true,
+          value: function (s) { return Number(s.byte); },
+          text:  function (s) { return Number(s.byte).toString(2).padStart(8, "0"); } },
+        { key: "count",  label: "Frequency",
+          value: function (s) { return Number(s.count); },
+          text:  function (s) { return Number(s.count).toLocaleString(); } },
+        { key: "code",   label: "Huffman code", mono: true,
+          value: function (s) { return codeOf(s); },
+          text:  function (s) { return codeOf(s); } },
+        { key: "length", label: "Code length",
+          value: function (s) { return codeOf(s).length; },
+          text:  function (s) { return String(codeOf(s).length); } },
+        { key: "saved",  label: "Bits saved",
+          value: function (s) { return bitsSavedOf(s); },
+          text:  function (s) { return bitsSavedOf(s).toLocaleString(); } }
     ];
 
-    let sortKey = "count";
+    let sortKey = "count";       // start with the most frequent character on top
     let ascending = false;
+    let selectedByte = null;     // byte of the clicked row, kept across re-sorts
+
+    const maxCount = Math.max.apply(null, symbols.map(function (s) { return Number(s.count); }));
+    const totalCount = symbols.reduce(function (sum, s) { return sum + Number(s.count || 0); }, 0);
+    const totalSaved = symbols.reduce(function (sum, s) { return sum + bitsSavedOf(s); }, 0);
 
     const summary = document.createElement("p");
     summary.className = "freq-summary";
-    const totalCount = symbols.reduce(function (sum, item) {
-        return sum + Number(item.count || 0);
-    }, 0);
-    summary.textContent = symbols.length + " unique byte value(s), " +
-        totalCount.toLocaleString() + " total byte(s). Click a heading to sort; click a row to highlight its tree path.";
+    summary.textContent = symbols.length + " unique character(s), " +
+        totalCount.toLocaleString() + " total byte(s). Fixed 8-bit encoding needs " +
+        (totalCount * 8).toLocaleString() + " bits; Huffman saves " +
+        totalSaved.toLocaleString() + " of them.";
     container.appendChild(summary);
 
     const table = document.createElement("table");
@@ -50,10 +74,10 @@ function renderFreqTable(container, report, onRowClick) {
         button.textContent = column.label;
         button.addEventListener("click", function () {
             if (sortKey === column.key) {
-                ascending = !ascending;
+                ascending = !ascending;            // same column again: flip direction
             } else {
                 sortKey = column.key;
-                ascending = column.key === "label" || column.key === "code";
+                ascending = column.key === "char" || column.key === "code";   // text: A→Z first
             }
             drawRows();
         });
@@ -69,49 +93,37 @@ function renderFreqTable(container, report, onRowClick) {
     container.appendChild(table);
 
     function drawRows() {
-        const selectedColumn = columns.find(function (column) {
-            return column.key === sortKey;
-        });
+        const sortColumn = columns.find(function (c) { return c.key === sortKey; });
         const sorted = symbols.slice().sort(function (a, b) {
-            const av = selectedColumn.value(a);
-            const bv = selectedColumn.value(b);
-            let comparison;
-            if (typeof av === "number" && typeof bv === "number") {
-                comparison = av - bv;
-            } else {
-                comparison = String(av).localeCompare(String(bv));
-            }
+            const av = sortColumn.value(a);
+            const bv = sortColumn.value(b);
+            const comparison = (typeof av === "number" && typeof bv === "number")
+                ? av - bv
+                : String(av).localeCompare(String(bv));
             return ascending ? comparison : -comparison;
         });
 
         tbody.replaceChildren();
         sorted.forEach(function (symbol) {
             const byte = Number(symbol.byte);
-            const code = String(symbol.code || "");
             const row = document.createElement("tr");
-            row.tabIndex = 0;
-            row.className = Number(symbol.count) === Math.max.apply(null,
-                symbols.map(function (s) { return Number(s.count); }))
-                ? "most-frequent" : "";
+            row.tabIndex = 0;                                   // reachable with Tab key
+            if (Number(symbol.count) === maxCount) row.classList.add("most-frequent");
+            if (byte === selectedByte) row.classList.add("selected");
 
-            const values = [
-                "0x" + byte.toString(16).toUpperCase().padStart(2, "0"),
-                byteLabel(byte),
-                Number(symbol.count).toLocaleString(),
-                (Number(symbol.probability) * 100).toFixed(2) + "%",
-                code,
-                String(code.length),
-                (Number(symbol.count) * (8 - code.length)).toLocaleString()
-            ];
-
-            values.forEach(function (value, index) {
+            columns.forEach(function (column) {
                 const cell = document.createElement("td");
-                cell.textContent = value;
-                if (index === 0 || index === 4) cell.className = "mono";
+                cell.textContent = column.text(symbol);
+                if (column.mono) cell.className = "mono";
                 row.appendChild(cell);
             });
 
             function selectRow() {
+                selectedByte = byte;
+                tbody.querySelectorAll("tr.selected").forEach(function (r) {
+                    r.classList.remove("selected");
+                });
+                row.classList.add("selected");
                 if (typeof onRowClick === "function") onRowClick(byte);
             }
             row.addEventListener("click", selectRow);

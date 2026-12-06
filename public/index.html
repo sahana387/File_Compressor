@@ -34,17 +34,12 @@
                 </div>
 
                 <div class="card">
-                    <h2>Frequency &amp; Code Table</h2>
-                    <p class="hint">Click a column title to sort. Click a row to highlight its path in the tree.</p>
+                    <h2>Character Code Table</h2>
+                    <p class="hint">Click a column title to sort. Click a row to highlight that character's path in the Huffman tree below.</p>
                     <div id="freq-table"></div>               <!-- Person A: freqTableView.js -->
                 </div>
 
-                <div class="card">
-                    <h2>Bit Preview</h2>
-                    <div id="bit-preview"></div>              <!-- Person A: bitPreviewView.js -->
-                </div>
-
-                <div class="card">
+                <div class="card" id="tree-card">
                     <h2>Huffman Tree</h2>
                     <p class="hint">Scroll to zoom, drag to move. Left edge = 0, right edge = 1.</p>
                     <button id="tree-reset" class="small">Reset view</button>
@@ -88,7 +83,6 @@
     <script src="js/labels.js"></script>
     <script src="js/statsView.js"></script>
     <script src="js/freqTableView.js"></script>
-    <script src="js/bitPreviewView.js"></script>
     <script src="js/treeSvgView.js"></script>
     <script src="js/stepPlayerView.js"></script>
     <script src="js/decompressView.js"></script>

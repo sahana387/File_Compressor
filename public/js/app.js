@@ -88,8 +88,11 @@ function showCompressResults(report) {
     // Person A's views
     callView("renderStats", document.getElementById("stats"), report);
     callView("renderFreqTable", document.getElementById("freq-table"), report,
-             function (byte) { highlightPath(treeSvg, byte); });
-    callView("renderBitPreview", document.getElementById("bit-preview"), report);
+             function (byte) {
+                 highlightPath(treeSvg, byte);
+                 // bring the tree on screen so the highlighted path is visible
+                 document.getElementById("tree-card").scrollIntoView({ behavior: "smooth", block: "nearest" });
+             });
 
     // Person B's views
     renderTree(treeSvg, report.tree);

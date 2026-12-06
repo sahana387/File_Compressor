@@ -18,10 +18,9 @@ Full design, shared `huffman.h`, work split and viva notes: [implementation_plan
 - **Lossless decompression** `.huff` → original `.txt` with download, restored-text preview and rebuilt tree
 - **Command-line mode:** `huff compress` / `huff decompress`, no browser needed
 - **Metrics:** original size, total `.huff` size, payload-only size, % reduction, compression ratio, average bits/byte vs 8, Shannon entropy, coding efficiency
-- **Frequency & code table:** byte labels (`Space`, `\n`, `\t`), count, probability, code, code length, bits saved; sortable; click a row to highlight its path in the tree
+- **Character code table:** one table with character (`Space`, `\n`, `\t`), byte code, fixed 8-bit code, frequency, Huffman code, code length and bits saved; sortable; click a row to highlight its root-to-leaf path in the tree
 - **SVG Huffman tree** with `0`/`1` edge labels, zoom & pan, root-to-leaf path highlight
 - **Step-by-step min-heap merge playback:** Reset / Prev / Play-Pause / Next / scrubber, with heap contents after every merge
-- **Bit preview:** 8-bit ASCII vs Huffman bits for the first characters
 - **Robust errors:** empty files, single-symbol files, corrupt or truncated `.huff` (HTTP 400 / exit code 1, red error banner)
 - **Automated C round-trip tests**
 
@@ -80,13 +79,13 @@ File_Compressor/
     ├── index.html, styles.css
     └── js/
         ├── app.js, labels.js                                # shared
-        ├── statsView.js, freqTableView.js, bitPreviewView.js # A
+        ├── statsView.js, freqTableView.js                    # A
         └── treeSvgView.js, stepPlayerView.js, decompressView.js # B
 ```
 
 ## Team Split
 
-- **Person A: Compression engine and metrics UI.** Frequency counter, min-heap, tree builder + merge-step recorder + `free_huffman_tree`, DFS codes + entropy, BitWriter / `.huff` encoder. Views: stats, frequency table, bit preview.
+- **Person A: Compression engine and metrics UI.** Frequency counter, min-heap, tree builder + merge-step recorder + `free_huffman_tree`, DFS codes + entropy, BitWriter / `.huff` encoder. Views: stats, character code table.
 - **Person B: Decompression engine, glue, tests and tree/playback UI.** BitReader + header validation + tree-walk decoder, JSON report writer, file helpers, `main.c` CLI, `server.py`, C test suite. Views: SVG tree (zoom/pan/path highlight), merge-step player, decompress view.
 
 ---

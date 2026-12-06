@@ -1,0 +1,19 @@
+build/
+work/
+*.tmp
+*.exe
+
+# Local testing artifacts
+/binary.dat
+/binary.huff
+/binary_restored.dat
+/empty.txt
+/empty.huff
+/empty_restored.txt
+/sample.txt
+/sample.huff
+/restored.txt
+/single.txt
+/single.huff
+/single_restored.txt
+/report.json
